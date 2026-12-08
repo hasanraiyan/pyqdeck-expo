@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, useFocusEffect } from '@react-navigation/native';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { COLORS, FONTS } from '../theme/colors';
@@ -322,14 +322,22 @@ export const SubjectSyllabusScreen = () => {
                       style={[styles.actionBtn, isDone && styles.actionBtnDone]}
                       onPress={() => openTopicNotes(m, t)}
                       activeOpacity={0.7}
-                      accessibilityLabel={`Open notes for ${t.title}`}
+                      accessibilityLabel={`Open ${t.hasPdf ? 'PDF notes' : 'notes'} for ${t.title}`}
                       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                     >
-                      <Feather
-                        name="book-open"
-                        size={17}
-                        color={t.hasNotes || t.hasPdf ? COLORS.primary : COLORS.textSubtle}
-                      />
+                      {t.hasPdf ? (
+                        <MaterialCommunityIcons
+                          name="file-pdf-box"
+                          size={20}
+                          color={COLORS.primary}
+                        />
+                      ) : (
+                        <Feather
+                          name="book-open"
+                          size={17}
+                          color={t.hasNotes ? COLORS.primary : COLORS.textSubtle}
+                        />
+                      )}
                     </TouchableOpacity>
                   )}
                   {canEditTree && (
