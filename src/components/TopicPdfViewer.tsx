@@ -8,8 +8,57 @@ import { TopicNotesPdf } from '../types/syllabus';
 import { CircleLoader } from './CircleLoader';
 
 const PDFJS_VERSION = '3.11.174';
+const PDFJS_LIB_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js`;
+const PDFJS_WORKER_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
 const PDF_CACHE_DIR = `${FileSystem.cacheDirectory ?? ''}topic-pdfs/`;
+const PDFJS_CACHE_DIR = `${PDF_CACHE_DIR}pdfjs-${PDFJS_VERSION}/`;
 const MAX_INLINE_BASE64_BYTES = 15 * 1024 * 1024;
+const MAX_PDF_CACHE_BYTES = 150 * 1024 * 1024;
+
+const enforcePdfCacheLimit = async (keepFileName: string) => {
+  try {
+    const names = await FileSystem.readDirectoryAsync(PDF_CACHE_DIR);
+    const entries: Array<{ name: string; uri: string; size: number; mtime: number }> = [];
+    let total = 0;
+    for (const name of names) {
+      if (!name.endsWith('.pdf')) continue;
+      const uri = `${PDF_CACHE_DIR}${name}`;
+      const info = await FileSystem.getInfoAsync(uri);
+      if (info.exists && !info.isDirectory && typeof info.size === 'number') {
+        total += info.size;
+        entries.push({
+          name,
+          uri,
+          size: info.size,
+          mtime: typeof (info as any).modificationTime === 'number' ? (info as any).modificationTime : 0,
+        });
+      }
+    }
+    if (total <= MAX_PDF_CACHE_BYTES) return;
+    entries.sort((a, b) => a.mtime - b.mtime);
+    for (const item of entries) {
+      if (total <= MAX_PDF_CACHE_BYTES) break;
+      if (item.name === keepFileName) continue;
+      await FileSystem.deleteAsync(item.uri, { idempotent: true }).catch(() => {});
+      total -= item.size;
+    }
+  } catch {}
+};
+
+const ensureCachedText = async (url: string, localPath: string): Promise<string | null> => {
+  try {
+    const info = await FileSystem.getInfoAsync(localPath);
+    if (info.exists && info.size && info.size > 0) {
+      return await FileSystem.readAsStringAsync(localPath);
+    }
+    await FileSystem.makeDirectoryAsync(PDFJS_CACHE_DIR, { intermediates: true }).catch(() => {});
+    const res = await FileSystem.downloadAsync(url, localPath);
+    if (res.status >= 200 && res.status < 300) {
+      return await FileSystem.readAsStringAsync(localPath);
+    }
+  } catch {}
+  return null;
+};
 
 const hashUrl = (input: string): string => {
   let h1 = 0x811c9dc5;
@@ -22,9 +71,19 @@ const hashUrl = (input: string): string => {
   return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
 };
 
-const buildPdfHtml = (source: { url: string; base64?: string | null }) => {
+const buildPdfHtml = (source: {
+  url: string;
+  base64?: string | null;
+  pdfjsCode?: string | null;
+  workerCode?: string | null;
+}) => {
   const safeUrl = JSON.stringify(source.url);
   const safeB64 = source.base64 ? JSON.stringify(source.base64) : 'null';
+  const safeWorkerCode = source.workerCode ? JSON.stringify(source.workerCode) : 'null';
+  // Escape closing script tags if any appear inside minified JS
+  const inlinePdfJs = source.pdfjsCode
+    ? `<script>${source.pdfjsCode.replace(/<\/script>/gi, '<\\/script>')}</script>`
+    : `<script src="${PDFJS_LIB_URL}"></script>`;
 
   return `<!DOCTYPE html>
 <html>
@@ -74,7 +133,7 @@ const buildPdfHtml = (source: { url: string; base64?: string | null }) => {
       font-size: 14px;
     }
   </style>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js"></script>
+  ${inlinePdfJs}
 </head>
 <body oncontextmenu="return false;">
   <div id="error">Could not render this PDF. Please check your connection and retry.</div>
@@ -83,6 +142,7 @@ const buildPdfHtml = (source: { url: string; base64?: string | null }) => {
     (function () {
       var url = ${safeUrl};
       var b64 = ${safeB64};
+      var workerCode = ${safeWorkerCode};
       var pagesEl = document.getElementById('pages');
       var errorEl = document.getElementById('error');
 
@@ -98,8 +158,16 @@ const buildPdfHtml = (source: { url: string; base64?: string | null }) => {
         return;
       }
 
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js';
+      if (workerCode && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+        try {
+          var workerBlob = new Blob([workerCode], { type: 'application/javascript' });
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+        } catch (e) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = '${PDFJS_WORKER_URL}';
+        }
+      } else {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = '${PDFJS_WORKER_URL}';
+      }
 
       function decodeBase64ToBytes(str) {
         var binary = atob(str);
@@ -216,50 +284,77 @@ const buildPdfHtml = (source: { url: string; base64?: string | null }) => {
 
 export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
   const [loading, setLoading] = useState(true);
+  const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [cachedBase64, setCachedBase64] = useState<string | null | undefined>(
-    Platform.OS === 'web' ? null : undefined
-  );
+  const [cachedPayload, setCachedPayload] = useState<
+    { base64: string | null; pdfjsCode: string | null; workerCode: string | null } | undefined
+  >(Platform.OS === 'web' ? { base64: null, pdfjsCode: null, workerCode: null } : undefined);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
-      setCachedBase64(null);
+      setCachedPayload({ base64: null, pdfjsCode: null, workerCode: null });
       return;
     }
     let cancelled = false;
-    setCachedBase64(undefined);
+    setCachedPayload(undefined);
+    setDownloadPct(null);
     setLoading(true);
     setFailed(false);
 
     (async () => {
+      let base64: string | null = null;
+      let pdfjsCode: string | null = null;
+      let workerCode: string | null = null;
       try {
-        if (!FileSystem.cacheDirectory) {
-          if (!cancelled) setCachedBase64(null);
-          return;
-        }
-        const localPath = `${PDF_CACHE_DIR}${hashUrl(pdf.url)}.pdf`;
-        let info = await FileSystem.getInfoAsync(localPath);
-        if (!info.exists || !info.size) {
-          await FileSystem.makeDirectoryAsync(PDF_CACHE_DIR, { intermediates: true }).catch(() => {});
-          const downloaded = await FileSystem.downloadAsync(pdf.url, localPath);
-          if (downloaded.status >= 200 && downloaded.status < 300) {
-            info = await FileSystem.getInfoAsync(localPath);
+        if (FileSystem.cacheDirectory) {
+          const [jsText, workerText] = await Promise.all([
+            ensureCachedText(PDFJS_LIB_URL, `${PDFJS_CACHE_DIR}pdf.min.js`),
+            ensureCachedText(PDFJS_WORKER_URL, `${PDFJS_CACHE_DIR}pdf.worker.min.js`),
+          ]);
+          pdfjsCode = jsText;
+          workerCode = workerText;
+
+          const fileName = `${hashUrl(pdf.url)}.pdf`;
+          const localPath = `${PDF_CACHE_DIR}${fileName}`;
+          let info = await FileSystem.getInfoAsync(localPath);
+          if (!info.exists || !info.size) {
+            await FileSystem.makeDirectoryAsync(PDF_CACHE_DIR, { intermediates: true }).catch(() => {});
+            if (!cancelled) setDownloadPct(0);
+            const resumable = FileSystem.createDownloadResumable(
+              pdf.url,
+              localPath,
+              {},
+              (prog) => {
+                if (!cancelled && prog.totalBytesExpectedToWrite > 0) {
+                  const pct = Math.min(
+                    100,
+                    Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100)
+                  );
+                  setDownloadPct(pct);
+                }
+              }
+            );
+            const downloaded = await resumable.downloadAsync();
+            if (downloaded && downloaded.status >= 200 && downloaded.status < 300) {
+              info = await FileSystem.getInfoAsync(localPath);
+              void enforcePdfCacheLimit(fileName);
+            }
           }
-        }
-        if (info.exists && info.size && info.size <= MAX_INLINE_BASE64_BYTES) {
-          const b64 = await FileSystem.readAsStringAsync(localPath, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
-          if (!cancelled) {
-            setCachedBase64(b64);
-            return;
+          if (!cancelled) setDownloadPct(null);
+          if (info.exists && info.size && info.size <= MAX_INLINE_BASE64_BYTES) {
+            base64 = await FileSystem.readAsStringAsync(localPath, {
+              encoding: FileSystem.EncodingType.Base64,
+            });
           }
         }
       } catch {
         // Fall back to streaming URL inside WebView
       }
-      if (!cancelled) setCachedBase64(null);
+      if (!cancelled) {
+        setDownloadPct(null);
+        setCachedPayload({ base64, pdfjsCode, workerCode });
+      }
     })();
 
     return () => {
@@ -268,9 +363,14 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
   }, [pdf.url, reloadKey]);
 
   const html = useMemo(() => {
-    if (cachedBase64 === undefined) return '';
-    return buildPdfHtml({ url: pdf.url, base64: cachedBase64 });
-  }, [pdf.url, cachedBase64]);
+    if (cachedPayload === undefined) return '';
+    return buildPdfHtml({
+      url: pdf.url,
+      base64: cachedPayload.base64,
+      pdfjsCode: cachedPayload.pdfjsCode,
+      workerCode: cachedPayload.workerCode,
+    });
+  }, [pdf.url, cachedPayload]);
 
   const retry = () => {
     setFailed(false);
@@ -305,7 +405,7 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
         <View style={styles.webWrap}>
           {html ? (
             <WebView
-              key={`${pdf.url}:${reloadKey}:${cachedBase64 ? 'cached' : 'net'}`}
+              key={`${pdf.url}:${reloadKey}:${cachedPayload?.base64 ? 'cached' : 'net'}`}
               source={{ html }}
               originWhitelist={['*']}
               javaScriptEnabled
@@ -332,7 +432,9 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
           {loading && (
             <View style={styles.loaderOverlay} pointerEvents="none">
               <CircleLoader color={COLORS.primary} dotSize={6} size={40} />
-              <Text style={styles.loadingText}>Rendering PDF...</Text>
+              <Text style={styles.loadingText}>
+                {downloadPct !== null ? `Downloading PDF… ${downloadPct}%` : 'Rendering PDF...'}
+              </Text>
             </View>
           )}
         </View>

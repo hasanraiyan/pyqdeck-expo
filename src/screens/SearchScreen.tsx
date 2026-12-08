@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLinkTo, useNavigation, useRoute } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../api';
@@ -572,7 +572,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
       <View style={styles.noteFooter}>
         <View style={{ flex: 1 }} />
         <View style={styles.readNoteLink}>
-          <Text style={styles.readNoteLinkText}>Read Note</Text>
+          {note.hasPdf ? (
+            <MaterialCommunityIcons
+              name="file-pdf-box"
+              size={15}
+              color={COLORS.primary}
+              style={{ marginRight: 4 }}
+            />
+          ) : null}
+          <Text style={styles.readNoteLinkText}>{note.hasPdf ? 'View PDF' : 'Read Note'}</Text>
           <Feather name="arrow-right" size={12} color={COLORS.primary} style={{ marginLeft: 4 }} />
         </View>
       </View>
@@ -627,7 +635,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           {note.moduleTitle}
         </Text>
         <View style={styles.readNoteLink}>
-          <Text style={styles.readNoteLinkText}>Read Note</Text>
+          {note.hasPdf ? (
+            <MaterialCommunityIcons
+              name="file-pdf-box"
+              size={15}
+              color={COLORS.primary}
+              style={{ marginRight: 4 }}
+            />
+          ) : null}
+          <Text style={styles.readNoteLinkText}>{note.hasPdf ? 'View PDF' : 'Read Note'}</Text>
           <Feather name="arrow-right" size={12} color={COLORS.primary} style={{ marginLeft: 4 }} />
         </View>
       </View>

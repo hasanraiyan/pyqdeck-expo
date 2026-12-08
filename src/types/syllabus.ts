@@ -113,6 +113,7 @@ export interface TopicNoteSearchResultItem {
   subjectSlug: string;
   subjectName: string;
   semester?: number;
+  hasPdf?: boolean;
   snippet?: string;
 }
 

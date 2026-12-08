@@ -323,9 +323,9 @@ export const TopicNotesScreen = () => {
     });
   }, [navigation, topic?.title, subjectName, canEditNotes, subjectId, topic?.id, moduleId]);
 
-  // Once the notes or PDF arrive: remember them as recently read.
+  // Once the notes or PDF arrive (including inherited module PDF): remember as recently read.
   const fetchedNotes = notesQ.data?.notes;
-  const fetchedPdf = notesQ.data?.pdf;
+  const fetchedPdf = notesQ.data?.pdf ?? fallbackPdfQ.data?.pdf;
   useEffect(() => {
     if ((!fetchedNotes && !fetchedPdf) || !subjectId || !topic?.id || !moduleId || !topic.title) return;
     void recordRecentNote({
