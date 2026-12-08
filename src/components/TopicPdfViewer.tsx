@@ -187,7 +187,7 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
 
       {failed ? (
         <View style={styles.center}>
-          <Feather name="alert-circle" size={24} color={COLORS.error} />
+          <Feather name="alert-circle" size={24} color={COLORS.primary} />
           <Text style={styles.errorText}>Could not load the PDF inside the viewer.</Text>
           <TouchableOpacity style={styles.retryBtn} onPress={retry} activeOpacity={0.75}>
             <Text style={styles.retryText}>Retry</Text>
@@ -239,20 +239,20 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.card,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.border,
   },
   metaText: {
     flex: 1,
     fontSize: 12.5,
-    fontFamily: FONTS.medium,
+    fontFamily: FONTS.bodyMedium,
     color: COLORS.text,
   },
   webWrap: { flex: 1, position: 'relative' },
   webView: { flex: 1, backgroundColor: '#f5f5f7' },
   loaderOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.88)',
@@ -273,5 +273,5 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: COLORS.primary,
   },
-  retryText: { color: '#fff', fontSize: 13, fontFamily: FONTS.semiBold },
+  retryText: { color: '#fff', fontSize: 13, fontFamily: FONTS.bodySemi },
 });

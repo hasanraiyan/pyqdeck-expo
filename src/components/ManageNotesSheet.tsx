@@ -301,7 +301,7 @@ export const ManageNotesSheet = ({
               disabled={busy}
               activeOpacity={0.75}
             >
-              <Feather name="trash-2" size={13} color={COLORS.error} />
+              <Feather name="trash-2" size={13} color={COLORS.primary} />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -340,14 +340,14 @@ const pdfBarStyles = StyleSheet.create({
     paddingVertical: 8,
     marginBottom: 8,
     borderRadius: 10,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.border,
   },
   label: {
     flex: 1,
     fontSize: 12.5,
-    fontFamily: FONTS.medium,
+    fontFamily: FONTS.bodyMedium,
     color: COLORS.text,
   },
   btn: {
@@ -358,11 +358,11 @@ const pdfBarStyles = StyleSheet.create({
   },
   btnText: {
     fontSize: 12,
-    fontFamily: FONTS.semiBold,
+    fontFamily: FONTS.bodySemi,
     color: COLORS.primary,
   },
   dangerBtn: {
-    backgroundColor: `${COLORS.error}15`,
+    backgroundColor: COLORS.primaryLight,
     paddingHorizontal: 8,
   },
 });
