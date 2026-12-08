@@ -18,6 +18,7 @@ import {
   BranchSemesters,
   BranchSemester,
   SyllabusSubject,
+  TopicNotesPdf,
 } from '../types/syllabus';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -997,7 +998,7 @@ export const getSyllabusForPyqSubject = (subjectId: string, signal?: AbortSignal
 // topic's notes at any time and a student should never be stuck reading a
 // stale AsyncStorage copy.
 export const getTopicNotes = (subject: string, topicId: string, signal?: AbortSignal) =>
-  fetchApi<{ id: string; title: string; notes: string }>(
+  fetchApi<{ id: string; title: string; notes: string; pdf?: TopicNotesPdf | null }>(
     `/syllabus/subjects/${encodeURIComponent(subject)}/topics/${encodeURIComponent(topicId)}/notes`,
     signal
   );
@@ -1096,19 +1097,15 @@ export interface SubmitContributionResult {
 }
 
 /**
- * Upload student exam paper contribution directly to UploadThing storage.
- * Architecture matches Cloudinary direct upload:
- *   1. Requests presigned upload URLs from our server (/api/uploadthing?slug=examPaperUploader)
- *      NO API tokens or secrets are ever exposed in the client!
- *   2. Directly uploads file binary to UploadThing ingest servers via PUT with real progress.
- *   3. Commits the record and metadata to /api/contributions/commit.
+ * Shared direct-to-UploadThing upload helper:
+ *   1. Requests presigned upload URLs from /api/uploadthing?slug=<slug>
+ *   2. Directly uploads file binaries to UploadThing ingest servers via PUT
  */
-export const submitPaperContribution = async (params: {
-  files: Array<{ uri: string; name: string; type: string; size?: number }>;
-  subjectName?: string;
-  year?: string;
-  onProgress?: (percent: number) => void;
-}): Promise<SubmitContributionResult> => {
+const uploadFilesToUploadThing = async (
+  slug: 'examPaperUploader' | 'topicNotesPdfUploader',
+  files: Array<{ uri: string; name: string; type: string; size?: number }>,
+  onProgress?: (percent: number) => void
+) => {
   const origin = await Backend.ready();
   const token = await getAuthToken();
 
@@ -1122,16 +1119,15 @@ export const submitPaperContribution = async (params: {
     return 'image/jpeg';
   };
 
-  // 1. Resolve exact file sizes and URIs before requesting presigned slots
   // UploadThing's ingest server cryptographically checks that the uploaded file size
-  // is <= x-ut-file-size in the signed URL. If size is missing or understated, UploadThing returns 413 "Upload too large".
+  // is <= x-ut-file-size in the signed URL.
   const preparedFiles: Array<{ uri: string; name: string; type: string; size: number }> = [];
-  for (let i = 0; i < params.files.length; i++) {
-    const f = params.files[i];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
     let realSize = f.size || 0;
     const mime = detectMimeType(f);
     const isPdf = mime === 'application/pdf';
-    const cleanName = f.name || (isPdf ? `paper_${i + 1}.pdf` : `photo_${i + 1}.jpg`);
+    const cleanName = f.name || (isPdf ? `document_${i + 1}.pdf` : `photo_${i + 1}.jpg`);
 
     if (realSize <= 0) {
       try {
@@ -1145,13 +1141,12 @@ export const submitPaperContribution = async (params: {
           }
         }
       } catch (e) {
-        console.warn(`[UploadContribution] Could not measure size for ${f.uri}:`, e);
+        console.warn(`[UploadThing] Could not measure size for ${f.uri}:`, e);
       }
     }
 
-    // Safety fallback: ensure at least a generous size estimate if filesystem doesn't report it
     if (!realSize || realSize <= 0) {
-      realSize = 10 * 1024 * 1024; // 10MB safe ceiling
+      realSize = 10 * 1024 * 1024;
     }
 
     preparedFiles.push({
@@ -1162,16 +1157,7 @@ export const submitPaperContribution = async (params: {
     });
   }
 
-  // Request presigned upload URLs from our server
-  const presignUrl = `${origin.root}/api/uploadthing?slug=examPaperUploader&actionType=upload`;
-  const presignPayload = {
-    files: preparedFiles.map((f) => ({
-      name: f.name,
-      size: f.size,
-      type: f.type,
-    })),
-  };
-
+  const presignUrl = `${origin.root}/api/uploadthing?slug=${encodeURIComponent(slug)}&actionType=upload`;
   const presignHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -1182,7 +1168,13 @@ export const submitPaperContribution = async (params: {
   const presignRes = await fetchWithTimeout(presignUrl, {
     method: 'POST',
     headers: presignHeaders,
-    body: JSON.stringify(presignPayload),
+    body: JSON.stringify({
+      files: preparedFiles.map((f) => ({
+        name: f.name,
+        size: f.size,
+        type: f.type,
+      })),
+    }),
   });
 
   if (!presignRes.ok) {
@@ -1200,14 +1192,12 @@ export const submitPaperContribution = async (params: {
     throw new ApiError('No upload slots granted by the server.', 500, undefined, 'server');
   }
 
-  // 2. Upload each file directly to UploadThing storage ingest servers via PUT FormData
-  const totalFiles = params.files.length;
+  const totalFiles = preparedFiles.length;
   const progressPerFile = new Array(totalFiles).fill(0);
-
   const updateOverallProgress = () => {
-    if (!params.onProgress) return;
+    if (!onProgress) return;
     const totalPct = progressPerFile.reduce((acc, curr) => acc + curr, 0) / totalFiles;
-    params.onProgress(Math.min(95, Math.round(totalPct)));
+    onProgress(Math.min(95, Math.round(totalPct)));
   };
 
   const uploadedAssets: Array<{
@@ -1225,16 +1215,11 @@ export const submitPaperContribution = async (params: {
     const isPdf = mime === 'application/pdf';
     const cleanName = f.name;
 
-    console.log(`[UploadContribution] Starting upload ${i + 1}/${totalFiles}: "${cleanName}" (${mime}, ${f.size} bytes) via ${Platform.OS}`);
     let result: { ufsUrl?: string; url?: string } = {};
 
     if (Platform.OS === 'web') {
-      // In web browsers, fetch the local object/blob URL into a real Blob
-      // React Native's `{ uri }` object cannot be parsed by standard web browsers in FormData.append()
       const rawBlob = await fetch(f.uri).then((r) => r.blob());
-      // Ensure the Blob has the matching MIME type
       const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mime });
-      console.log(`[UploadContribution Web] Converted blob size: ${typedBlob.size}, type: ${typedBlob.type}`);
 
       result = await new Promise<{ ufsUrl?: string; url?: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -1257,7 +1242,6 @@ export const submitPaperContribution = async (params: {
           try {
             body = JSON.parse(xhr.responseText || '{}');
           } catch {}
-          console.log(`[UploadContribution Web] Status ${xhr.status}, Response:`, xhr.responseText);
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve(body);
           } else {
@@ -1265,24 +1249,17 @@ export const submitPaperContribution = async (params: {
             reject(new ApiError(`Upload of "${cleanName}" failed: ${serverMsg}`, xhr.status));
           }
         };
-        xhr.onerror = (e) => {
-          console.warn('[UploadContribution Web] XHR error:', e);
-          reject(new ApiError(MESSAGES.unreachable, undefined, undefined, 'unreachable'));
-        };
+        xhr.onerror = () => reject(new ApiError(MESSAGES.unreachable, undefined, undefined, 'unreachable'));
         xhr.ontimeout = () => reject(new ApiError(MESSAGES.timeout, undefined, undefined, 'timeout'));
         xhr.send(formData as any);
       });
     } else {
-      // Native iOS & Android: FileSystem.uploadAsync natively handles native filesystem streams,
-      // avoiding any React Native XHR FormData multipart boundary or stream corruption issues.
-      console.log(`[UploadContribution Native] Starting uploadAsync for ${f.uri}`);
       const res = await FileSystem.uploadAsync(presigned.url, f.uri, {
         httpMethod: 'PUT',
         uploadType: FileSystemUploadType.MULTIPART,
         fieldName: 'file',
         mimeType: mime,
       });
-      console.log(`[UploadContribution Native] Status ${res.status}, body:`, res.body);
 
       if (res.status >= 200 && res.status < 300) {
         try {
@@ -1313,7 +1290,25 @@ export const submitPaperContribution = async (params: {
     });
   }
 
-  // 3. Finalize: Commit the uploaded metadata to our server
+  return { origin, token, uploadedAssets };
+};
+
+/**
+ * Upload student exam paper contribution directly to UploadThing storage.
+ */
+export const submitPaperContribution = async (params: {
+  files: Array<{ uri: string; name: string; type: string; size?: number }>;
+  subjectName?: string;
+  year?: string;
+  onProgress?: (percent: number) => void;
+}): Promise<SubmitContributionResult> => {
+  const { origin, token, uploadedAssets } = await uploadFilesToUploadThing(
+    'examPaperUploader',
+    params.files,
+    params.onProgress
+  );
+
+  // Finalize: Commit the uploaded metadata to our server
   params.onProgress?.(98);
   const commitUrl = `${origin.root}/api/contributions/commit`;
   const commitHeaders: Record<string, string> = {
@@ -1345,6 +1340,40 @@ export const submitPaperContribution = async (params: {
 
   params.onProgress?.(100);
   return commitRes.json();
+};
+
+/**
+ * Admin: Upload a topic notes PDF directly to UploadThing (`topicNotesPdfUploader`)
+ * and attach its metadata to the topic via `POST /api/admin-app/notes`.
+ */
+export const uploadAndAttachTopicNotesPdf = async (params: {
+  subjectId: string;
+  moduleId: string;
+  topicId: string;
+  file: { uri: string; name: string; type?: string; size?: number };
+  onProgress?: (percent: number) => void;
+}) => {
+  const { uploadedAssets } = await uploadFilesToUploadThing(
+    'topicNotesPdfUploader',
+    [{ ...params.file, type: params.file.type || 'application/pdf' }],
+    params.onProgress
+  );
+  const uploaded = uploadedAssets[0];
+  params.onProgress?.(98);
+  const res = await adminNotes({
+    action: 'attach_pdf',
+    subject: params.subjectId,
+    module: params.moduleId,
+    topic: params.topicId,
+    pdf: {
+      key: uploaded.storageId,
+      url: uploaded.url,
+      fileName: uploaded.name,
+      sizeBytes: uploaded.size,
+    },
+  });
+  params.onProgress?.(100);
+  return res;
 };
 
 /**

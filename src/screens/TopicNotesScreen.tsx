@@ -9,7 +9,9 @@ import { prefetchTopicNotes } from '../api/prefetchNotes';
 import { FaqAccordion } from '../components/FaqAccordion';
 import { extractFaqsFromNotes } from '../utils/faqParser';
 import { COLORS, FONTS } from '../theme/colors';
-import { Topic } from '../types/syllabus';
+import { Topic, TopicNotesPdf } from '../types/syllabus';
+import { TopicPdfViewer } from '../components/TopicPdfViewer';
+import { usePreventScreenCapture } from '../utils/screenCapture';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { topicNotesQuery } from '../api/queries';
 import { syllabusSubjectQuery } from '../api/queries';
@@ -68,6 +70,8 @@ type NotesListEntry = { id: string; title: string; moduleId: string; moduleName:
  * instead of a fresh ad load firing on every tap.
  */
 export const TopicNotesScreen = () => {
+  // Block screenshots and screen recording while reading notes or PDFs (Android FLAG_SECURE).
+  usePreventScreenCapture();
   const frame = useContainerStyle('read', false);
   const { breakpoint } = useResponsive();
   // Two panes (the subject's topics beside the notes) when this screen's own
@@ -160,6 +164,10 @@ export const TopicNotesScreen = () => {
   // A cached copy shows at once while React Query revalidates in the
   // background (staleTime 0, never persisted - see topicNotesQuery).
   const notes: string | undefined = notesQ.data ? notesQ.data.notes || undefined : topic?.notes;
+  const pdf: TopicNotesPdf | null = notesQ.data ? (notesQ.data.pdf ?? null) : (topic?.pdf ?? null);
+  const [activeTab, setActiveTab] = useState<'notes' | 'pdf'>('notes');
+  const effectiveTab: 'notes' | 'pdf' =
+    notes && pdf ? activeTab : pdf ? 'pdf' : 'notes';
   const { notesBody, faqs } = useMemo(() => {
     return extractFaqsFromNotes(notes);
   }, [notes]);
@@ -184,7 +192,7 @@ export const TopicNotesScreen = () => {
     const flatten = (modules: any[]): NotesListEntry[] =>
       modules.flatMap((m: any) =>
         (m.topics || [])
-          .filter((t: any) => t.hasNotes)
+          .filter((t: any) => t.hasNotes || t.hasPdf)
           .map((t: any) => ({ id: t.id, title: t.title, moduleId: m.id, moduleName: m.title }))
       );
 
@@ -267,10 +275,11 @@ export const TopicNotesScreen = () => {
     });
   }, [navigation, topic?.title, subjectName, canEditNotes, subjectId, topic?.id, moduleId]);
 
-  // Once the notes arrive: remember them as recently read.
+  // Once the notes or PDF arrive: remember them as recently read.
   const fetchedNotes = notesQ.data?.notes;
+  const fetchedPdf = notesQ.data?.pdf;
   useEffect(() => {
-    if (!fetchedNotes || !subjectId || !topic?.id || !moduleId || !topic.title) return;
+    if ((!fetchedNotes && !fetchedPdf) || !subjectId || !topic?.id || !moduleId || !topic.title) return;
     void recordRecentNote({
       topicId: topic.id,
       topicTitle: topic.title,
@@ -280,7 +289,7 @@ export const TopicNotesScreen = () => {
       subjectName: subjectName || 'Subject',
       semesterId,
     });
-  }, [fetchedNotes, subjectId, topic?.id, topic?.title, moduleId, moduleName, subjectName, semesterId]);
+  }, [fetchedNotes, fetchedPdf, subjectId, topic?.id, topic?.title, moduleId, moduleName, subjectName, semesterId]);
 
   // The cached syllabus lists a topic the server no longer has.
   useEffect(() => {
@@ -406,6 +415,60 @@ export const TopicNotesScreen = () => {
         />
       )}
       <View style={styles.detailColumn}>
+        {!loading && notes && pdf ? (
+          <View style={styles.tabBar}>
+            <TouchableOpacity
+              style={[styles.tabBtn, effectiveTab === 'notes' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('notes')}
+              activeOpacity={0.75}
+            >
+              <Feather
+                name="book-open"
+                size={14}
+                color={effectiveTab === 'notes' ? COLORS.primary : COLORS.textSubtle}
+              />
+              <Text style={[styles.tabText, effectiveTab === 'notes' && styles.tabTextActive]}>
+                Notes
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tabBtn, effectiveTab === 'pdf' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('pdf')}
+              activeOpacity={0.75}
+            >
+              <Feather
+                name="file-text"
+                size={14}
+                color={effectiveTab === 'pdf' ? COLORS.primary : COLORS.textSubtle}
+              />
+              <Text style={[styles.tabText, effectiveTab === 'pdf' && styles.tabTextActive]}>
+                PDF
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {!loading && effectiveTab === 'pdf' && pdf ? (
+          <View style={styles.pdfFill}>
+            <TopicPdfViewer pdf={pdf} />
+            {(prevEntry || nextEntry) && (
+              <View style={styles.pdfNavSection}>
+                <PrevNextNav
+                  prev={
+                    prevEntry
+                      ? { label: prevEntry.title, sublabel: 'Previous topic', onPress: () => goToTopic(prevEntry) }
+                      : null
+                  }
+                  next={
+                    nextEntry
+                      ? { label: nextEntry.title, sublabel: 'Next topic', onPress: () => goToTopic(nextEntry) }
+                      : null
+                  }
+                />
+              </View>
+            )}
+          </View>
+        ) : (
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={[
@@ -465,6 +528,7 @@ export const TopicNotesScreen = () => {
           </View>
         )}
       </ScrollView>
+        )}
 
       <VolumeScrollHint
         visible={showVolumeHint}
@@ -484,9 +548,11 @@ export const TopicNotesScreen = () => {
                 topicId={topic.id}
                 topicTitle={topic.title}
                 initialNotes={notes ?? ''}
+                initialPdf={pdf}
                 onSaved={() => {
                   setEditOpen(false);
                   void notesQ.refetch();
+                  void queryClient.invalidateQueries({ queryKey: qk.syllabusSubject(subjectId) });
                 }}
                 onClose={() => setEditOpen(false)}
               />
@@ -511,6 +577,34 @@ const styles = StyleSheet.create({
   scrollLoading: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
   notesBody: { paddingBottom: 8 },
   navSection: { marginTop: 18 },
+  pdfFill: { flex: 1 },
+  pdfNavSection: { paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.background },
+  tabBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
+  },
+  tabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: COLORS.background,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  tabBtnActive: {
+    borderColor: COLORS.primary,
+    backgroundColor: `${COLORS.primary}12`,
+  },
+  tabText: { fontSize: 13, fontFamily: FONTS.medium, color: COLORS.textSubtle },
+  tabTextActive: { color: COLORS.primary, fontFamily: FONTS.semiBold },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',

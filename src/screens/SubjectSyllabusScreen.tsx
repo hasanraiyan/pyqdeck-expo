@@ -179,7 +179,7 @@ export const SubjectSyllabusScreen = () => {
       // demand, same as the initial open.
       const notesList = subject.modules.flatMap((m) =>
         m.topics
-          .filter((t) => t.hasNotes)
+          .filter((t) => t.hasNotes || t.hasPdf)
           .map((t) => ({ id: t.id, title: t.title, moduleId: m.id, moduleName: m.title }))
       );
       navigation.navigate('TopicNotes', {
@@ -317,7 +317,7 @@ export const SubjectSyllabusScreen = () => {
                     </TouchableOpacity>
                   )}
 
-                  {(t.hasNotes || __DEV__) && (
+                  {(t.hasNotes || t.hasPdf || __DEV__) && (
                     <TouchableOpacity
                       style={[styles.actionBtn, isDone && styles.actionBtnDone]}
                       onPress={() => openTopicNotes(m, t)}
@@ -328,7 +328,7 @@ export const SubjectSyllabusScreen = () => {
                       <Feather
                         name="book-open"
                         size={17}
-                        color={t.hasNotes ? COLORS.primary : COLORS.textSubtle}
+                        color={t.hasNotes || t.hasPdf ? COLORS.primary : COLORS.textSubtle}
                       />
                     </TouchableOpacity>
                   )}

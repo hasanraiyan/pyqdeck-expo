@@ -17,6 +17,13 @@ export interface Branch {
   subjectCount?: number;
 }
 
+export interface TopicNotesPdf {
+  url: string;
+  fileName?: string;
+  sizeBytes?: number;
+  uploadedAt?: string;
+}
+
 export interface Topic {
   id: string;
   title: string;
@@ -24,8 +31,12 @@ export interface Topic {
   prompt?: string;
   /** Markdown (LaTeX allowed) study notes for this topic, if an admin wrote any. */
   notes?: string;
-  /** Whether this topic has notes, without paying for the notes body itself - the subject fetch always carries this. */
+  /** Whether this topic has markdown notes, without paying for the notes body itself. */
   hasNotes?: boolean;
+  /** Whether this topic has an attached PDF, without paying for the metadata itself. */
+  hasPdf?: boolean;
+  /** Attached UploadThing PDF metadata, returned on topic-notes fetch and admin reads. */
+  pdf?: TopicNotesPdf | null;
 }
 
 export interface SyllabusModule {

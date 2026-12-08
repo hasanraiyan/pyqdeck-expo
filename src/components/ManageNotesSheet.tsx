@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { Alert, Keyboard, Text } from 'react-native';
+import { Alert, Keyboard, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
+import { Feather } from '@expo/vector-icons';
 import { COLORS, FONTS } from '../theme/colors';
-import { ApiError, adminNotes } from '../api';
+import { ApiError, adminNotes, uploadAndAttachTopicNotesPdf } from '../api';
+import { TopicNotesPdf } from '../types/syllabus';
 import { userMessage } from '../utils/netError';
 import { pickNotesWrite } from '../admin/syllabusLogic';
 import { DraftBanner, EditorFrame, ErrorBanner, useEditorKeyboardOpen } from '../admin/EditorFrame';
@@ -43,6 +46,7 @@ export const ManageNotesSheet = ({
   topicId,
   topicTitle,
   initialNotes,
+  initialPdf,
   onSaved,
   onClose,
 }: {
@@ -51,20 +55,95 @@ export const ManageNotesSheet = ({
   topicId: string;
   topicTitle: string;
   initialNotes: string;
+  initialPdf?: TopicNotesPdf | null;
   onSaved: () => void;
   onClose: () => void;
 }) => {
   const [text, setText] = useState(initialNotes);
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [pdfUploading, setPdfUploading] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState(0);
+  const [pdfDeleting, setPdfDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<EditorMode>('live');
   const draft = useDraft(`notes:${subjectId}:${topicId}`, text, initialNotes);
   const typing = useEditorKeyboardOpen();
 
-  const busy = saving || clearing;
+  const busy = saving || clearing || pdfUploading || pdfDeleting;
   const dirty = text !== initialNotes;
   const canSave = dirty && text.trim().length > 0 && !busy;
+
+  const doPickAndUploadPdf = async () => {
+    if (busy) return;
+    setError(null);
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (picked.canceled || !picked.assets || picked.assets.length === 0) return;
+      const asset = picked.assets[0];
+      if (asset.size && asset.size > 20 * 1024 * 1024) {
+        setError('PDF exceeds the 20 MB UploadThing limit.');
+        return;
+      }
+      setPdfUploading(true);
+      setPdfProgress(5);
+      await uploadAndAttachTopicNotesPdf({
+        subjectId,
+        moduleId,
+        topicId,
+        file: {
+          uri: asset.uri,
+          name: asset.name || 'notes.pdf',
+          type: asset.mimeType || 'application/pdf',
+          size: asset.size,
+        },
+        onProgress: setPdfProgress,
+      });
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      onSaved();
+    } catch (e: any) {
+      setError(userMessage(e, 'Could not upload PDF.'));
+    } finally {
+      setPdfUploading(false);
+      setPdfProgress(0);
+    }
+  };
+
+  const doDeletePdf = () => {
+    if (busy) return;
+    Alert.alert(
+      'Remove attached PDF?',
+      'Students will no longer see the PDF tab for this topic. Markdown notes (if any) are kept.',
+      [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Remove PDF',
+          style: 'destructive',
+          onPress: async () => {
+            setPdfDeleting(true);
+            setError(null);
+            try {
+              await adminNotes({
+                action: 'delete_pdf',
+                subject: subjectId,
+                module: moduleId,
+                topic: topicId,
+              });
+              onSaved();
+            } catch (e: any) {
+              setError(userMessage(e, 'Could not remove PDF.'));
+            } finally {
+              setPdfDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const leave = () => {
     draft.clear();
@@ -195,6 +274,39 @@ export const ManageNotesSheet = ({
         />
       ) : null}
 
+      {!typing ? (
+        <View style={pdfBarStyles.bar}>
+          <Feather name="file-text" size={15} color={COLORS.primary} />
+          <Text style={pdfBarStyles.label} numberOfLines={1}>
+            {pdfUploading
+              ? `Uploading PDF… ${pdfProgress}%`
+              : initialPdf?.url
+                ? initialPdf.fileName || 'Attached PDF'
+                : 'No PDF attached'}
+          </Text>
+          <TouchableOpacity
+            style={pdfBarStyles.btn}
+            onPress={() => void doPickAndUploadPdf()}
+            disabled={busy}
+            activeOpacity={0.75}
+          >
+            <Text style={pdfBarStyles.btnText}>
+              {initialPdf?.url ? 'Replace PDF' : 'Attach PDF'}
+            </Text>
+          </TouchableOpacity>
+          {initialPdf?.url && !pdfUploading ? (
+            <TouchableOpacity
+              style={[pdfBarStyles.btn, pdfBarStyles.dangerBtn]}
+              onPress={doDeletePdf}
+              disabled={busy}
+              activeOpacity={0.75}
+            >
+              <Feather name="trash-2" size={13} color={COLORS.error} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
       <MarkdownEditor
         value={text}
         onChange={(v) => {
@@ -218,3 +330,39 @@ export const ManageNotesSheet = ({
     </EditorFrame>
   );
 };
+
+const pdfBarStyles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+  },
+  label: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: FONTS.medium,
+    color: COLORS.text,
+  },
+  btn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 7,
+    backgroundColor: `${COLORS.primary}15`,
+  },
+  btnText: {
+    fontSize: 12,
+    fontFamily: FONTS.semiBold,
+    color: COLORS.primary,
+  },
+  dangerBtn: {
+    backgroundColor: `${COLORS.error}15`,
+    paddingHorizontal: 8,
+  },
+});
