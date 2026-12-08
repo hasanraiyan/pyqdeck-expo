@@ -165,12 +165,9 @@ export const TopicNotesScreen = () => {
   // background (staleTime 0, never persisted - see topicNotesQuery).
   const notes: string | undefined = notesQ.data ? notesQ.data.notes || undefined : topic?.notes;
   const pdf: TopicNotesPdf | null = notesQ.data ? (notesQ.data.pdf ?? null) : (topic?.pdf ?? null);
-  const [activeTab, setActiveTab] = useState<'notes' | 'pdf'>('notes');
-  const effectiveTab: 'notes' | 'pdf' =
-    notes && pdf ? activeTab : pdf ? 'pdf' : 'notes';
   const { notesBody, faqs } = useMemo(() => {
-    return extractFaqsFromNotes(notes);
-  }, [notes]);
+    return extractFaqsFromNotes(pdf ? undefined : notes);
+  }, [notes, pdf]);
   const loading = notesEnabled && notesQ.isPending;
   const error: string | null = notesQ.error
     ? userMessage(notesQ.error, 'Could not load notes.')
@@ -415,40 +412,7 @@ export const TopicNotesScreen = () => {
         />
       )}
       <View style={styles.detailColumn}>
-        {!loading && notes && pdf ? (
-          <View style={styles.tabBar}>
-            <TouchableOpacity
-              style={[styles.tabBtn, effectiveTab === 'notes' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('notes')}
-              activeOpacity={0.75}
-            >
-              <Feather
-                name="book-open"
-                size={14}
-                color={effectiveTab === 'notes' ? COLORS.primary : COLORS.textSubtle}
-              />
-              <Text style={[styles.tabText, effectiveTab === 'notes' && styles.tabTextActive]}>
-                Notes
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tabBtn, effectiveTab === 'pdf' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('pdf')}
-              activeOpacity={0.75}
-            >
-              <Feather
-                name="file-text"
-                size={14}
-                color={effectiveTab === 'pdf' ? COLORS.primary : COLORS.textSubtle}
-              />
-              <Text style={[styles.tabText, effectiveTab === 'pdf' && styles.tabTextActive]}>
-                PDF
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
-
-        {!loading && effectiveTab === 'pdf' && pdf ? (
+        {!loading && pdf ? (
           <View style={styles.pdfFill}>
             <TopicPdfViewer pdf={pdf} />
             {(prevEntry || nextEntry) && (
@@ -579,32 +543,6 @@ const styles = StyleSheet.create({
   navSection: { marginTop: 18 },
   pdfFill: { flex: 1 },
   pdfNavSection: { paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.background },
-  tabBar: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: COLORS.card,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.border,
-  },
-  tabBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: COLORS.background,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  tabBtnActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: `${COLORS.primary}12`,
-  },
-  tabText: { fontSize: 13, fontFamily: FONTS.bodyMedium, color: COLORS.textSubtle },
-  tabTextActive: { color: COLORS.primary, fontFamily: FONTS.bodySemi },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',
