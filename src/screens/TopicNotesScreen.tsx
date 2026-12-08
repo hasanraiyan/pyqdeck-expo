@@ -180,16 +180,20 @@ export const TopicNotesScreen = () => {
   // background (staleTime 0, never persisted - see topicNotesQuery).
   const notes: string | undefined = notesQ.data ? notesQ.data.notes || undefined : topic?.notes;
   const ownPdf: TopicNotesPdf | null = notesQ.data ? (notesQ.data.pdf ?? null) : (topic?.pdf ?? null);
+  const [resolvedFallbackPdfTopicId, setResolvedFallbackPdfTopicId] = useState<string | undefined>(
+    undefined
+  );
+  const effectivePdfSourceTopicId = pdfSourceTopicId ?? resolvedFallbackPdfTopicId;
   const needsFallbackPdf = Boolean(
     subjectId &&
-      pdfSourceTopicId &&
-      pdfSourceTopicId !== topic?.id &&
+      effectivePdfSourceTopicId &&
+      effectivePdfSourceTopicId !== topic?.id &&
       !notesQ.isPending &&
       !ownPdf &&
       !notes
   );
   const fallbackPdfQ = useQuery({
-    ...topicNotesQuery(subjectId ?? '', pdfSourceTopicId ?? ''),
+    ...topicNotesQuery(subjectId ?? '', effectivePdfSourceTopicId ?? ''),
     enabled: needsFallbackPdf,
   });
   const pdf: TopicNotesPdf | null = ownPdf ?? fallbackPdfQ.data?.pdf ?? null;
@@ -204,40 +208,59 @@ export const TopicNotesScreen = () => {
   const [localNotesList, setLocalNotesList] = useState<NotesListEntry[] | undefined>(notesList);
 
   useEffect(() => {
-    // A one-entry list is not something you can step through, and that is
-    // exactly what a search result hands over, so it has to fall through to
-    // the subject's full list or Prev/Next never appears.
-    if (notesList && notesList.length > 1) {
-      setLocalNotesList(notesList);
-      return;
-    }
+    setResolvedFallbackPdfTopicId(undefined);
     if (!subjectId) return;
+    const needList = !(notesList && notesList.length > 1);
+    const needFallback = !pdfSourceTopicId && Boolean(topic?.id);
+    if (!needList && !needFallback) return;
     let cancelled = false;
 
+    const getFallbackId = (m: any): string | undefined =>
+      (m.topics || []).length > 1 &&
+      m.topics[0]?.hasPdf &&
+      m.topics.slice(1).every((o: any) => !o.hasPdf)
+        ? m.topics[0].id
+        : undefined;
+
     const flatten = (modules: any[]): NotesListEntry[] =>
-      modules.flatMap((m: any) =>
-        (m.topics || [])
-          .filter((t: any) => t.hasNotes || t.hasPdf)
-          .map((t: any) => ({ id: t.id, title: t.title, moduleId: m.id, moduleName: m.title }))
-      );
+      modules.flatMap((m: any) => {
+        const fbId = getFallbackId(m);
+        return (m.topics || [])
+          .filter((t: any) => t.hasNotes || t.hasPdf || fbId)
+          .map((t: any) => ({
+            id: t.id,
+            title: t.title,
+            moduleId: m.id,
+            moduleName: m.title,
+            ...(!t.hasPdf && fbId ? { pdfSourceTopicId: fbId } : {}),
+          }));
+      });
 
     (async () => {
-      // Cached subject if present; reached straight from search, a
-      // notification or Jump Back In, without the subject's syllabus ever
-      // having been opened, ensureQueryData fetches it so the reader still
-      // has a way onward.
       try {
         const subject = await queryClient.ensureQueryData(syllabusSubjectQuery(subjectId));
         if (cancelled) return;
-        const flattened = flatten((subject as any)?.modules ?? []);
-        if (flattened.length > 0) setLocalNotesList(flattened);
+        const modules = (subject as any)?.modules ?? [];
+        if (needList) {
+          const flattened = flatten(modules);
+          if (flattened.length > 0) setLocalNotesList(flattened);
+        }
+        if (needFallback && topic?.id) {
+          const mod = modules.find((m: any) =>
+            (m.topics || []).some((t: any) => t.id === topic.id)
+          );
+          if (mod) {
+            const fbId = getFallbackId(mod);
+            if (fbId && fbId !== topic.id) setResolvedFallbackPdfTopicId(fbId);
+          }
+        }
       } catch {}
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [subjectId, notesList]);
+  }, [subjectId, notesList, pdfSourceTopicId, topic?.id]);
 
   // Record if topic notes are already attached
   useEffect(() => {
