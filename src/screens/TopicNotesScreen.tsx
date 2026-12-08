@@ -44,7 +44,13 @@ const topicKey = (moduleId: string, topicId: string) => `${moduleId}:${topicId}`
 /** One volume press scrolls about a screenful of reading, as on the question list. */
 const VOLUME_SCROLL_STEP = 320;
 
-type NotesListEntry = { id: string; title: string; moduleId: string; moduleName: string };
+type NotesListEntry = {
+  id: string;
+  title: string;
+  moduleId: string;
+  moduleName: string;
+  pdfSourceTopicId?: string;
+};
 
 /**
  * Per-topic study notes: the markdown+LaTeX writeup an admin can attach to a
@@ -87,8 +93,16 @@ export const TopicNotesScreen = () => {
   const route = useRoute<any>();
   const navigation = useNavigation<any>();
   const queryClient = useQueryClient();
-  const { topic, subjectId, moduleId, moduleName, notesList, subjectName, semesterId } =
-    (route.params ?? {}) as {
+  const {
+    topic,
+    subjectId,
+    moduleId,
+    moduleName,
+    notesList,
+    subjectName,
+    semesterId,
+    pdfSourceTopicId,
+  } = (route.params ?? {}) as {
       topic?: Topic;
       // Deep-link entry (`syllabus/subject/:subjectId/topic/:topicId`, see the
       // linking config in App.tsx) carries ids only, no topic object - the
@@ -100,6 +114,7 @@ export const TopicNotesScreen = () => {
       subjectName?: string;
       semesterId?: string;
       notesList?: NotesListEntry[];
+      pdfSourceTopicId?: string;
     };
   const paramTopicId = !topic && typeof (route.params as any)?.topicId === 'string'
     ? (route.params as any).topicId as string
@@ -164,11 +179,24 @@ export const TopicNotesScreen = () => {
   // A cached copy shows at once while React Query revalidates in the
   // background (staleTime 0, never persisted - see topicNotesQuery).
   const notes: string | undefined = notesQ.data ? notesQ.data.notes || undefined : topic?.notes;
-  const pdf: TopicNotesPdf | null = notesQ.data ? (notesQ.data.pdf ?? null) : (topic?.pdf ?? null);
+  const ownPdf: TopicNotesPdf | null = notesQ.data ? (notesQ.data.pdf ?? null) : (topic?.pdf ?? null);
+  const needsFallbackPdf = Boolean(
+    subjectId &&
+      pdfSourceTopicId &&
+      pdfSourceTopicId !== topic?.id &&
+      !notesQ.isPending &&
+      !ownPdf &&
+      !notes
+  );
+  const fallbackPdfQ = useQuery({
+    ...topicNotesQuery(subjectId ?? '', pdfSourceTopicId ?? ''),
+    enabled: needsFallbackPdf,
+  });
+  const pdf: TopicNotesPdf | null = ownPdf ?? fallbackPdfQ.data?.pdf ?? null;
   const { notesBody, faqs } = useMemo(() => {
     return extractFaqsFromNotes(pdf ? undefined : notes);
   }, [notes, pdf]);
-  const loading = notesEnabled && notesQ.isPending;
+  const loading = (notesEnabled && notesQ.isPending) || (needsFallbackPdf && fallbackPdfQ.isPending);
   const error: string | null = notesQ.error
     ? userMessage(notesQ.error, 'Could not load notes.')
     : null;
@@ -382,6 +410,7 @@ export const TopicNotesScreen = () => {
       topicId: entry.id,
       moduleId: entry.moduleId,
       moduleName: entry.moduleName,
+      pdfSourceTopicId: entry.pdfSourceTopicId,
     });
   };
 
@@ -496,7 +525,7 @@ export const TopicNotesScreen = () => {
                 topicId={topic.id}
                 topicTitle={topic.title}
                 initialNotes={notes ?? ''}
-                initialPdf={pdf}
+                initialPdf={ownPdf}
                 onSaved={() => {
                   setEditOpen(false);
                   void notesQ.refetch();

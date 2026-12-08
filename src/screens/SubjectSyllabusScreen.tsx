@@ -35,6 +35,13 @@ import { enableLayoutAnimation } from '../utils/layoutAnimation';
 enableLayoutAnimation();
 
 /** Namespaced so two subjects reusing topic id "t1" never collide in storage. */
+const getModuleFallbackPdfTopicId = (m: SyllabusModule): string | undefined =>
+  m.topics.length > 1 &&
+  m.topics[0]?.hasPdf &&
+  m.topics.slice(1).every((other) => !other.hasPdf)
+    ? m.topics[0].id
+    : undefined;
+
 const topicKey = (moduleId: string, topicId: string) => `${moduleId}:${topicId}`;
 
 /**
@@ -177,11 +184,19 @@ export const SubjectSyllabusScreen = () => {
       // the same way QuestionDetailScreen steps through a paper. Only id and
       // title travel here; the notes body itself is fetched per-topic on
       // demand, same as the initial open.
-      const notesList = subject.modules.flatMap((m) =>
-        m.topics
-          .filter((t) => t.hasNotes || t.hasPdf)
-          .map((t) => ({ id: t.id, title: t.title, moduleId: m.id, moduleName: m.title }))
-      );
+      const notesList = subject.modules.flatMap((m) => {
+        const fallbackId = getModuleFallbackPdfTopicId(m);
+        return m.topics
+          .filter((t) => t.hasNotes || t.hasPdf || fallbackId)
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            moduleId: m.id,
+            moduleName: m.title,
+            ...(!t.hasPdf && fallbackId ? { pdfSourceTopicId: fallbackId } : {}),
+          }));
+      });
+      const fallbackPdfTopicId = !topic.hasPdf ? getModuleFallbackPdfTopicId(module) : undefined;
       navigation.navigate('TopicNotes', {
         topic,
         moduleId: module.id,
@@ -190,6 +205,7 @@ export const SubjectSyllabusScreen = () => {
         subjectName: subject.name,
         semesterId: subject.semester ? `sem-${subject.semester}` : undefined,
         notesList,
+        ...(fallbackPdfTopicId ? { pdfSourceTopicId: fallbackPdfTopicId } : {}),
       });
     },
     [navigation, subject, subjectId]
@@ -273,10 +289,13 @@ export const SubjectSyllabusScreen = () => {
         </TouchableOpacity>
 
         {expanded &&
-          m.topics.map((t) => {
-            const isDone = done.has(topicKey(m.id, t.id));
-            const isCopied = copiedTopic === t.title;
-            return (
+          (() => {
+            const fallbackPdfTopicId = getModuleFallbackPdfTopicId(m);
+            return m.topics.map((t) => {
+              const isDone = done.has(topicKey(m.id, t.id));
+              const isCopied = copiedTopic === t.title;
+              const topicHasPdf = Boolean(t.hasPdf || fallbackPdfTopicId);
+              return (
               <View key={t.id} style={[styles.topicRow, isCopied && styles.topicRowCopied]}>
                 <TouchableOpacity
                   style={styles.tickZone}
@@ -317,15 +336,15 @@ export const SubjectSyllabusScreen = () => {
                     </TouchableOpacity>
                   )}
 
-                  {(t.hasNotes || t.hasPdf || __DEV__) && (
+                  {(t.hasNotes || topicHasPdf || __DEV__) && (
                     <TouchableOpacity
                       style={[styles.actionBtn, isDone && styles.actionBtnDone]}
                       onPress={() => openTopicNotes(m, t)}
                       activeOpacity={0.7}
-                      accessibilityLabel={`Open ${t.hasPdf ? 'PDF notes' : 'notes'} for ${t.title}`}
+                      accessibilityLabel={`Open ${topicHasPdf ? 'PDF notes' : 'notes'} for ${t.title}`}
                       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                     >
-                      {t.hasPdf ? (
+                      {topicHasPdf ? (
                         <MaterialCommunityIcons
                           name="file-pdf-box"
                           size={20}
@@ -354,7 +373,8 @@ export const SubjectSyllabusScreen = () => {
                 </View>
               </View>
             );
-          })}
+          });
+          })()}
           {canAddTree && (
             <TouchableOpacity
               onPress={() => setTopicSheet({ module: m, topic: null })}
