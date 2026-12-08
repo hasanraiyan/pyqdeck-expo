@@ -415,22 +415,6 @@ export const TopicNotesScreen = () => {
         {!loading && pdf ? (
           <View style={styles.pdfFill}>
             <TopicPdfViewer pdf={pdf} />
-            {(prevEntry || nextEntry) && (
-              <View style={styles.pdfNavSection}>
-                <PrevNextNav
-                  prev={
-                    prevEntry
-                      ? { label: prevEntry.title, sublabel: 'Previous topic', onPress: () => goToTopic(prevEntry) }
-                      : null
-                  }
-                  next={
-                    nextEntry
-                      ? { label: nextEntry.title, sublabel: 'Next topic', onPress: () => goToTopic(nextEntry) }
-                      : null
-                  }
-                />
-              </View>
-            )}
           </View>
         ) : (
       <ScrollView
@@ -542,7 +526,6 @@ const styles = StyleSheet.create({
   notesBody: { paddingBottom: 8 },
   navSection: { marginTop: 18 },
   pdfFill: { flex: 1 },
-  pdfNavSection: { paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.background },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',

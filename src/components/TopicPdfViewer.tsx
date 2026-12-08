@@ -25,26 +25,12 @@ const buildPdfHtml = (pdfUrl: string) => {
       user-select: none;
       -webkit-touch-callout: none;
     }
-    #status {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(6px);
-      border-bottom: 1px solid #e5e7eb;
-      padding: 8px 12px;
-      font-size: 12px;
-      color: #4b5563;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
     #pages {
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 10px;
-      padding: 10px 8px 24px;
+      padding: 8px 8px 20px;
     }
     canvas {
       display: block;
@@ -66,17 +52,12 @@ const buildPdfHtml = (pdfUrl: string) => {
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js"></script>
 </head>
 <body oncontextmenu="return false;">
-  <div id="status">
-    <span id="pageInfo">Loading PDF...</span>
-    <span>Pinch to zoom</span>
-  </div>
   <div id="error">Could not render this PDF. Please check your connection and retry.</div>
   <div id="pages"></div>
   <script>
     (function () {
       var url = ${safeUrl};
       var pagesEl = document.getElementById('pages');
-      var pageInfoEl = document.getElementById('pageInfo');
       var errorEl = document.getElementById('error');
 
       function post(msg) {
@@ -87,7 +68,6 @@ const buildPdfHtml = (pdfUrl: string) => {
 
       if (!window.pdfjsLib) {
         errorEl.style.display = 'block';
-        pageInfoEl.textContent = 'Viewer unavailable';
         post({ type: 'error' });
         return;
       }
@@ -98,7 +78,6 @@ const buildPdfHtml = (pdfUrl: string) => {
       window.pdfjsLib.getDocument({ url: url, withCredentials: false }).promise
         .then(function (pdf) {
           var total = pdf.numPages;
-          pageInfoEl.textContent = total + (total === 1 ? ' page' : ' pages');
           post({ type: 'loaded', totalPages: total });
 
           var dpr = Math.min(window.devicePixelRatio || 1.5, 2.5);
@@ -126,20 +105,12 @@ const buildPdfHtml = (pdfUrl: string) => {
         })
         .catch(function (err) {
           errorEl.style.display = 'block';
-          pageInfoEl.textContent = 'Failed to load PDF';
           post({ type: 'error', message: err && err.message ? err.message : 'Load failed' });
         });
     })();
   </script>
 </body>
 </html>`;
-};
-
-const formatBytes = (bytes?: number) => {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
 export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
@@ -158,13 +129,6 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
   if (Platform.OS === 'web') {
     return (
       <View style={styles.container}>
-        <View style={styles.metaBar}>
-          <Feather name="file-text" size={14} color={COLORS.primary} />
-          <Text style={styles.metaText} numberOfLines={1}>
-            {pdf.fileName || 'Topic Notes.pdf'}
-            {pdf.sizeBytes ? ` • ${formatBytes(pdf.sizeBytes)}` : ''}
-          </Text>
-        </View>
         <iframe
           key={reloadKey}
           src={pdf.url}
@@ -177,14 +141,6 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.metaBar}>
-        <Feather name="file-text" size={14} color={COLORS.primary} />
-        <Text style={styles.metaText} numberOfLines={1}>
-          {pdf.fileName || 'Topic Notes.pdf'}
-          {pdf.sizeBytes ? ` • ${formatBytes(pdf.sizeBytes)}` : ''}
-        </Text>
-      </View>
-
       {failed ? (
         <View style={styles.center}>
           <Feather name="alert-circle" size={24} color={COLORS.primary} />
@@ -233,22 +189,6 @@ export const TopicPdfViewer = ({ pdf }: { pdf: TopicNotesPdf }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  metaBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    backgroundColor: COLORS.card,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.border,
-  },
-  metaText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontFamily: FONTS.bodyMedium,
-    color: COLORS.text,
-  },
   webWrap: { flex: 1, position: 'relative' },
   webView: { flex: 1, backgroundColor: '#f5f5f7' },
   loaderOverlay: {
